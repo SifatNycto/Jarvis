@@ -3,16 +3,23 @@
 import argparse
 import asyncio
 import logging
-import sys
 from collections.abc import Sequence
 from typing import Any
 
 from config.settings import Settings
+from core.events import EventBus
 from core.llm.router import LLMError, LLMResponse
 from core.orchestrator import Assistant
-from core.events import EventBus
 from memory.store import MemoryStore
 from tools.builtins import build_tools
+from tools.reminders import ReminderScheduler
+from voice.audio import AudioInput
+from voice.errors import VoiceDependencyError
+from voice.hotkey import InterruptHotkey
+from voice.runtime import VoicePipeline
+from voice.stt import SpeechToText
+from voice.tts import SpeechSynthesis
+from voice.wake_word import WakeWord
 
 
 class DryRunRouter:
@@ -34,14 +41,12 @@ async def run_text(settings: Settings, prompt: str | None, dry_run: bool) -> int
     router = DryRunRouter() if dry_run else None
     memory = MemoryStore(settings.data_dir, settings.max_history_messages)
     events = EventBus()
+    reminder_queue = events.subscribe()
+    reminder_stop = asyncio.Event()
+    reminder_task = asyncio.create_task(ReminderScheduler(memory, events).run(reminder_stop))
+    notification_task = asyncio.create_task(_print_reminders(reminder_queue))
 
-    async def confirm(name: str, description: str, arguments: dict[str, object]) -> bool:
-        serialized = ", ".join(f"{key}={value!r}" for key, value in arguments.items())
-        question = f"Allow destructive action '{name}' ({description}) [{serialized}]? Type yes: "
-        answer = await asyncio.to_thread(input, question)
-        return answer.strip().casefold() == "yes"
-
-    registry, executor = build_tools(settings, memory, events, confirm)
+    registry, executor = build_tools(settings, memory, events, _confirm_action)
     assistant = Assistant(
         settings,
         memory=memory,
@@ -73,7 +78,62 @@ async def run_text(settings: Settings, prompt: str | None, dry_run: bool) -> int
         logging.exception("Assistant operation failed")
         return 1
     finally:
+        reminder_stop.set()
+        notification_task.cancel()
+        await asyncio.gather(reminder_task, notification_task, return_exceptions=True)
         await assistant.close()
+
+
+async def _print_reminders(queue: asyncio.Queue) -> None:
+    while True:
+        event = await queue.get()
+        if event.kind == "reminder_due":
+            print(f"\nReminder: {event.payload['text']}")
+
+
+async def _confirm_action(
+    name: str, description: str, arguments: dict[str, object]
+) -> bool:
+    serialized = ", ".join(f"{key}={value!r}" for key, value in arguments.items())
+    question = f"Allow destructive action '{name}' ({description}) [{serialized}]? Type yes: "
+    answer = await asyncio.to_thread(input, question)
+    return answer.strip().casefold() == "yes"
+
+
+async def run_voice(settings: Settings) -> int:
+    memory = MemoryStore(settings.data_dir, settings.max_history_messages)
+    events = EventBus()
+    reminder_queue = events.subscribe()
+    reminder_stop = asyncio.Event()
+    reminder_task = asyncio.create_task(ReminderScheduler(memory, events).run(reminder_stop))
+    notification_task = asyncio.create_task(_print_reminders(reminder_queue))
+    registry, executor = build_tools(settings, memory, events, _confirm_action)
+    assistant = Assistant(
+        settings,
+        memory=memory,
+        event_bus=events,
+        tool_executor=executor,
+        tool_schemas=registry.schemas(),
+    )
+    pipeline = VoicePipeline(
+        assistant,
+        AudioInput(),
+        SpeechToText(settings),
+        SpeechSynthesis(settings),
+        WakeWord(settings.wake_word),
+        InterruptHotkey(lambda: pipeline.interrupt(), settings.interrupt_hotkey),
+    )
+    try:
+        await pipeline.run()
+    except (VoiceDependencyError, LLMError, OSError, RuntimeError) as exc:
+        logging.error("%s", exc)
+        return 1
+    finally:
+        reminder_stop.set()
+        notification_task.cancel()
+        await asyncio.gather(reminder_task, notification_task, return_exceptions=True)
+        await assistant.close()
+    return 0
 
 
 def main() -> int:
@@ -87,11 +147,8 @@ def main() -> int:
     if args.prompt and not args.text:
         parser.error("--prompt requires --text")
     if args.voice:
-        print(
-            "Voice mode will be available after optional voice dependencies are installed.",
-            file=sys.stderr,
-        )
-        return 2
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+        return asyncio.run(run_voice(Settings()))
     return asyncio.run(run_text(Settings(), args.prompt, args.dry_run))
 
 

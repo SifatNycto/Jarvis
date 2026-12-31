@@ -1,21 +1,24 @@
-import pyttsx3
+"""Backward-compatible blocking text-to-speech interface."""
+
+import asyncio
+import logging
+
+from config.settings import get_settings
+from voice.errors import VoiceDependencyError
+from voice.tts import SpeechSynthesis
+
+logger = logging.getLogger(__name__)
 
 
-def speak(text):
+def speak(text: str) -> None:
+    async def synthesize() -> None:
+        speech = SpeechSynthesis(get_settings())
+        try:
+            await speech.speak(text)
+        finally:
+            await speech.close()
+
     try:
-        engine = pyttsx3.init()  # 🔥 create fresh engine every time
-
-        voices = engine.getProperty('voices')
-        engine.setProperty('voice', voices[0].id)  # change index if needed
-
-        engine.setProperty('rate', 175)  # optional: speed
-
-        print("🔊 Speaking...")
-
-        engine.say(text)
-        engine.runAndWait()
-
-        engine.stop()  # 🔥 important cleanup
-
-    except Exception as e:
-        print(f"❌ TTS error: {e}")
+        asyncio.run(synthesize())
+    except (VoiceDependencyError, RuntimeError) as exc:
+        logger.error("TTS error: %s", exc)

@@ -1,0 +1,7 @@
+-r requirements.txt
+sounddevice>=0.4.6
+webrtcvad-wheels>=2.0.14
+faster-whisper>=1.0
+pyttsx3>=2.90
+pynput>=1.7.7
+numpy>=1.26

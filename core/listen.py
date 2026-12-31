@@ -1,35 +1,22 @@
-import sounddevice as sd
-from scipy.io.wavfile import write
-import numpy as np
+"""Backward-compatible blocking microphone recorder."""
 
-SAMPLE_RATE = 16000  # Best for speech models
+import asyncio
+import logging
+from pathlib import Path
+
+from voice.audio import AudioInput
+from voice.errors import VoiceDependencyError
+
+logger = logging.getLogger(__name__)
 
 
-def record_audio(filename="output.wav", duration=5):
+def record_audio(filename: str = "output.wav", duration: int = 5) -> str | None:
+    async def record() -> bytes | None:
+        return await AudioInput(max_utterance_seconds=duration).capture_utterance()
+
     try:
-        print("🎤 Speak now... (about to record)")
-
-        audio = sd.rec(
-            int(duration * SAMPLE_RATE),
-            samplerate=SAMPLE_RATE,
-            channels=1,
-            dtype="int16"
-        )
-
-        sd.wait()
-        
-        print("Max audio level:", np.max(np.abs(audio)))
-
-        # Check silence
-        if np.max(np.abs(audio)) < 500:
-            print("⚠️ No sound detected")
-            return None
-
-        write(filename, SAMPLE_RATE, audio)
-
-        print(f"✅ Audio saved as {filename}")
-        return filename
-
-    except Exception as e:
-        print(f"❌ Microphone error: {e}")
+        audio = asyncio.run(record())
+        return AudioInput.save_wav(audio, Path(filename)) if audio else None
+    except VoiceDependencyError as exc:
+        logger.error("%s", exc)
         return None

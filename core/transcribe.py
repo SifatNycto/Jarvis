@@ -1,29 +1,25 @@
-print("🚀 Loading Whisper model...")
+"""Backward-compatible blocking speech-to-text interface."""
 
-from faster_whisper import WhisperModel
+import asyncio
+import logging
 
-# Load model once (important)
-model_size = "small"
-model = WhisperModel(model_size, compute_type="int8")
+from config.settings import get_settings
+from voice.errors import VoiceDependencyError
+from voice.stt import SpeechToText
+
+logger = logging.getLogger(__name__)
 
 
-def transcribe_audio(audio_path):
+def transcribe_audio(audio_path: str) -> str | None:
+    async def transcribe() -> str | None:
+        recognizer = SpeechToText(get_settings())
+        try:
+            return await recognizer.transcribe_file(audio_path)
+        finally:
+            await recognizer.close()
+
     try:
-        segments, _ = model.transcribe(audio_path)
-
-        text = ""
-        for segment in segments:
-            text += segment.text
-
-        text = text.strip()
-
-        if not text:
-            print("⚠️ No speech detected")
-            return None
-
-        print(f"🧠 You said: {text}")
-        return text
-
-    except Exception as e:
-        print(f"❌ Transcription error: {e}")
+        return asyncio.run(transcribe())
+    except (VoiceDependencyError, RuntimeError, OSError) as exc:
+        logger.error("Transcription error: %s", exc)
         return None

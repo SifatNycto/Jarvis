@@ -36,7 +36,8 @@ class Settings(BaseSettings):
     max_retries: int = Field(default=2, ge=0, le=5)
     max_history_messages: int = Field(default=20, ge=2, le=200)
     stt_provider: Literal["local", "openai"] = "local"
-    tts_provider: Literal["auto", "elevenlabs", "edge", "local"] = "auto"
+    stt_model: str = "small"
+    tts_provider: Literal["auto", "elevenlabs", "local"] = "auto"
     elevenlabs_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("ELEVENLABS_API_KEY", "JARVIS_ELEVENLABS_API_KEY"),
@@ -49,6 +50,8 @@ class Settings(BaseSettings):
         default="eleven_turbo_v2_5",
         validation_alias=AliasChoices("ELEVENLABS_MODEL_ID", "JARVIS_ELEVENLABS_MODEL_ID"),
     )
+    elevenlabs_stability: float = Field(default=0.5, ge=0, le=1)
+    elevenlabs_similarity_boost: float = Field(default=0.75, ge=0, le=1)
     openai_image_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices(
@@ -69,6 +72,7 @@ class Settings(BaseSettings):
     image_output_dir: Path = Path("outputs/images")
     shell_enabled: bool = False
     wake_word: str = ""
+    interrupt_hotkey: str = "<ctrl>+<shift>+space"
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
 
