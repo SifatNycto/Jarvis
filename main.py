@@ -141,6 +141,7 @@ def main() -> int:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--text", action="store_true", help="Run interactive text mode")
     modes.add_argument("--voice", action="store_true", help="Run voice mode (optional dependencies)")
+    modes.add_argument("--web", action="store_true", help="Run the local FastAPI WebSocket HUD")
     parser.add_argument("--prompt", help="Send one text prompt and exit")
     parser.add_argument("--dry-run", action="store_true", help="Use a local deterministic responder")
     args = parser.parse_args()
@@ -149,7 +150,25 @@ def main() -> int:
     if args.voice:
         logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
         return asyncio.run(run_voice(Settings()))
+    if args.web:
+        return run_hud(Settings())
     return asyncio.run(run_text(Settings(), args.prompt, args.dry_run))
+
+
+def run_hud(settings: Settings) -> int:
+    try:
+        import uvicorn
+    except ImportError:
+        logging.error(
+            "The local HUD is optional. Install it with: "
+            "python -m pip install -r requirements-hud.txt"
+        )
+        return 1
+    from ui.app import create_app
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_level="info")
+    return 0
 
 
 if __name__ == "__main__":

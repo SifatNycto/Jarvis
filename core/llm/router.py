@@ -1,6 +1,7 @@
 """Async language model routing for OpenAI, Gemini, Anthropic, and Ollama."""
 
 import asyncio
+import inspect
 import json
 import logging
 from collections.abc import Callable, Sequence
@@ -41,6 +42,13 @@ class LLMClient(Protocol):
         tools: Sequence[dict[str, Any]] = (),
     ) -> LLMResponse: ...
 
+    async def stream(
+        self,
+        messages: Sequence[dict[str, Any]],
+        tools: Sequence[dict[str, Any]] = (),
+        on_delta: DeltaCallback | None = None,
+    ) -> LLMResponse: ...
+
     async def close(self) -> None: ...
 
 
@@ -71,12 +79,13 @@ class LLMRouter:
         on_delta: DeltaCallback | None = None,
     ) -> LLMResponse:
         """Stream text deltas while returning any structured tool calls."""
-        if self.settings.llm_provider not in ("ollama", "openai"):
-            result = await self.complete(messages, tools)
-            if result.text and on_delta:
-                await self._emit(on_delta, result.text)
-            return result
-        return await self._openai_compatible(messages, tools, on_delta=on_delta)
+        if self.settings.llm_provider in ("ollama", "openai"):
+            return await self._openai_compatible(messages, tools, on_delta=on_delta)
+        if self.settings.llm_provider == "gemini":
+            return await self._gemini(messages, tools, on_delta=on_delta)
+        if self.settings.llm_provider == "anthropic":
+            return await self._anthropic(messages, tools, on_delta=on_delta)
+        raise LLMError(f"Unsupported LLM provider: {self.settings.llm_provider}")
 
     async def _openai_compatible(
         self,
@@ -157,7 +166,10 @@ class LLMRouter:
         return LLMResponse("".join(text_parts), tool_calls)
 
     async def _gemini(
-        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+        self,
+        messages: Sequence[dict[str, Any]],
+        tools: Sequence[dict[str, Any]],
+        on_delta: DeltaCallback | None = None,
     ) -> LLMResponse:
         api_key = self.settings.provider_api_key()
         if not api_key:
@@ -203,12 +215,25 @@ class LLMRouter:
         declarations = [self._to_gemini_function(item) for item in tools]
         if declarations:
             payload["tools"] = [{"functionDeclarations": declarations}]
-        url = (
+        endpoint = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.settings.llm_model}:generateContent"
+            f"{self.settings.llm_model}:"
         )
+        headers = {"x-goog-api-key": api_key}
+        if on_delta:
+            try:
+                async with self._get_client().stream(
+                    "POST",
+                    f"{endpoint}streamGenerateContent?alt=sse",
+                    json=payload,
+                    headers=headers,
+                ) as response:
+                    response.raise_for_status()
+                    return await self._consume_gemini_stream(response, on_delta)
+            except httpx.HTTPError as exc:
+                raise LLMError("Gemini streaming request failed.") from exc
         response = await self._request(
-            "POST", url, json=payload, headers={"x-goog-api-key": api_key}
+            "POST", f"{endpoint}generateContent", json=payload, headers=headers
         )
         try:
             parts = response.json()["candidates"][0]["content"]["parts"]
@@ -226,8 +251,38 @@ class LLMRouter:
         )
         return LLMResponse(text, calls)
 
+    async def _consume_gemini_stream(
+        self, response: httpx.Response, on_delta: DeltaCallback
+    ) -> LLMResponse:
+        text_parts: list[str] = []
+        calls: list[ToolCall] = []
+        async for line in response.aiter_lines():
+            if not line.startswith("data:"):
+                continue
+            try:
+                parts = json.loads(line[5:].strip())["candidates"][0]["content"]["parts"]
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+                raise LLMError("Gemini stream contained malformed data.") from exc
+            for part in parts:
+                if part.get("text"):
+                    text_parts.append(part["text"])
+                    await self._emit(on_delta, part["text"])
+                if "functionCall" in part:
+                    function = part["functionCall"]
+                    calls.append(
+                        ToolCall(
+                            id=f"gemini-{len(calls)}",
+                            name=function["name"],
+                            arguments=function.get("args", {}),
+                        )
+                    )
+        return LLMResponse("".join(text_parts), tuple(calls))
+
     async def _anthropic(
-        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+        self,
+        messages: Sequence[dict[str, Any]],
+        tools: Sequence[dict[str, Any]],
+        on_delta: DeltaCallback | None = None,
     ) -> LLMResponse:
         api_key = self.settings.provider_api_key()
         if not api_key:
@@ -280,11 +335,20 @@ class LLMRouter:
             payload["system"] = system
         if tools:
             payload["tools"] = [self._to_anthropic_tool(item) for item in tools]
+        headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+        if on_delta:
+            payload["stream"] = True
+            try:
+                async with self._get_client().stream(
+                    "POST", "https://api.anthropic.com/v1/messages",
+                    json=payload, headers=headers
+                ) as response:
+                    response.raise_for_status()
+                    return await self._consume_anthropic_stream(response, on_delta)
+            except httpx.HTTPError as exc:
+                raise LLMError("Anthropic streaming request failed.") from exc
         response = await self._request(
-            "POST",
-            "https://api.anthropic.com/v1/messages",
-            json=payload,
-            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+            "POST", "https://api.anthropic.com/v1/messages", json=payload, headers=headers
         )
         try:
             blocks = response.json()["content"]
@@ -301,6 +365,49 @@ class LLMRouter:
             if block.get("type") == "tool_use"
         )
         return LLMResponse(text, calls)
+
+    async def _consume_anthropic_stream(
+        self, response: httpx.Response, on_delta: DeltaCallback
+    ) -> LLMResponse:
+        text_parts: list[str] = []
+        calls: dict[int, dict[str, Any]] = {}
+        current_event = ""
+        async for line in response.aiter_lines():
+            if line.startswith("event:"):
+                current_event = line[6:].strip()
+                continue
+            if not line.startswith("data:"):
+                continue
+            try:
+                data = json.loads(line[5:].strip())
+            except json.JSONDecodeError as exc:
+                raise LLMError("Anthropic stream contained malformed data.") from exc
+            if current_event == "content_block_start":
+                block = data.get("content_block", {})
+                if block.get("type") == "tool_use":
+                    calls[data["index"]] = {
+                        "id": block["id"],
+                        "name": block["name"],
+                        "arguments": "",
+                    }
+            elif current_event == "content_block_delta":
+                delta = data.get("delta", {})
+                if delta.get("type") == "text_delta":
+                    text = delta.get("text", "")
+                    text_parts.append(text)
+                    await self._emit(on_delta, text)
+                elif delta.get("type") == "input_json_delta":
+                    calls.setdefault(data["index"], {"id": "", "name": "", "arguments": ""})
+                    calls[data["index"]]["arguments"] += delta.get("partial_json", "")
+        tool_calls = tuple(
+            ToolCall(
+                id=call["id"],
+                name=call["name"],
+                arguments=self._parse_arguments(call["arguments"] or "{}"),
+            )
+            for _, call in sorted(calls.items())
+        )
+        return LLMResponse("".join(text_parts), tool_calls)
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         last_error: httpx.HTTPError | None = None
@@ -333,7 +440,7 @@ class LLMRouter:
     @staticmethod
     async def _emit(callback: DeltaCallback, text: str) -> None:
         result = callback(text)
-        if asyncio.iscoroutine(result):
+        if inspect.isawaitable(result):
             await result
 
     @staticmethod

@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +13,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         env_prefix="JARVIS_",
+        env_ignore_empty=True,
         extra="ignore",
     )
 
@@ -75,6 +76,25 @@ class Settings(BaseSettings):
     interrupt_hotkey: str = "<ctrl>+<shift>+space"
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
+
+    @field_validator(
+        "llm_api_key",
+        "openai_api_key",
+        "gemini_api_key",
+        "anthropic_api_key",
+        "elevenlabs_api_key",
+        "openai_image_api_key",
+        "tavily_api_key",
+        "stt_api_key",
+        "flux_api_key",
+        mode="before",
+    )
+    @classmethod
+    def empty_secrets_are_missing(cls, value: object) -> object:
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
+        if isinstance(raw, str) and not raw.strip():
+            return None
+        return value
 
     def provider_api_key(self) -> str | None:
         """Return the credential for the selected provider without exposing it in reprs."""

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Jarvis HUD</title>
+    <link rel="stylesheet" href="/static/app.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">PERSONAL AI SYSTEM</p>
+          <h1>JARVIS <span>HUD</span></h1>
+        </div>
+        <div id="connection" class="connection"><i></i> Connecting</div>
+      </header>
+
+      <section class="hero panel" aria-live="polite">
+        <div id="orb" class="orb" data-state="idle"><div class="orb-core"></div></div>
+        <p id="state-label" class="state-label">IDLE</p>
+        <p class="hint">Your assistant is ready</p>
+      </section>
+
+      <section class="grid">
+        <section class="panel transcript-panel">
+          <div class="section-heading">
+            <div><p class="eyebrow">LIVE SESSION</p><h2>Conversation</h2></div>
+            <span id="message-count" class="count">0</span>
+          </div>
+          <div id="transcript" class="transcript" aria-live="polite">
+            <p class="empty">Messages will appear here.</p>
+          </div>
+          <form id="chat-form" class="composer">
+            <input id="message" autocomplete="off" maxlength="10000" placeholder="Talk to Jarvis…" aria-label="Message">
+            <button type="submit" aria-label="Send message">Send <span>↗</span></button>
+          </form>
+        </section>
+
+        <aside class="side-column">
+          <section class="panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">EXECUTION</p><h2>Active tools</h2></div>
+            </div>
+            <ul id="tools" class="item-list"><li class="empty">No active tools</li></ul>
+          </section>
+
+          <section class="panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">SCHEDULE</p><h2>Reminders</h2></div>
+              <span id="reminder-count" class="count">0</span>
+            </div>
+            <ul id="reminders" class="item-list"><li class="empty">No reminders</li></ul>
+          </section>
+        </aside>
+      </section>
+
+      <section class="panel images-panel">
+        <div class="section-heading">
+          <div><p class="eyebrow">GENERATED MEDIA</p><h2>Images</h2></div>
+        </div>
+        <div id="images" class="images"><p class="empty">Generated images will appear here.</p></div>
+      </section>
+      <footer>Jarvis runs locally. Tool actions that can delete or change files require confirmation.</footer>
+    </main>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

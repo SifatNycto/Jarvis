@@ -52,7 +52,18 @@ class Assistant:
         ]
         try:
             for _ in range(5):
-                response = await self.router.complete(messages, self.tool_schemas)
+                stream_method = getattr(self.router, "stream", None)
+                if stream_method:
+                    async def publish_delta(delta: str) -> None:
+                        await self.events.publish(
+                            AssistantEvent("assistant_delta", {"text": delta})
+                        )
+
+                    response = await stream_method(
+                        messages, self.tool_schemas, on_delta=publish_delta
+                    )
+                else:
+                    response = await self.router.complete(messages, self.tool_schemas)
                 if not response.tool_calls:
                     break
                 if self.tool_executor is None:

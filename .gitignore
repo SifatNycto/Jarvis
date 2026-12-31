@@ -13,6 +13,7 @@ __pycache__/
 .venv/
 venv/
 env/
+node_modules/
 
 # Editor settings
 .vscode/
