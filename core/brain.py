@@ -1,26 +1,18 @@
-import requests
+"""Backward-compatible synchronous interface to the modular LLM router."""
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
+import asyncio
+import logging
+
+from config.settings import get_settings
+from core.llm.router import LLMError, LLMRouter
+
+logger = logging.getLogger(__name__)
 
 
-def ask_llm(prompt):
+def ask_llm(prompt: str) -> str | None:
+    """Ask the selected model using the historical blocking API."""
     try:
-        response = requests.post(
-            OLLAMA_URL,
-            json={
-                "model": "llama3",
-                "prompt": prompt,
-                "stream": False
-            }
-        )
-
-        data = response.json()
-        reply = data.get("response", "").strip()
-
-        print(f"🤖 JARVIS: {reply}")
-
-        return reply
-
-    except Exception as e:
-        print(f"❌ LLM error: {e}")
+        return asyncio.run(LLMRouter(get_settings()).complete([{"role": "user", "content": prompt}])).text
+    except LLMError as exc:
+        logger.error("LLM error: %s", exc)
         return None

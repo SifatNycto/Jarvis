@@ -1,8 +1,3 @@
-sounddevice
-scipy
-faster-whisper
-pyttsx3
-requests
-python-dotenv
-numpy
-torch
+pydantic>=2.7,<3
+pydantic-settings>=2.2,<3
+httpx>=0.27,<1

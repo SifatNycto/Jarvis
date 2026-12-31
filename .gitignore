@@ -1,38 +1,44 @@
-# 🔐 Environment variables (VERY IMPORTANT)
+# Environment variables
 .env
+.env.*
+!.env.example
 
-# 🐍 Python cache files
+# Python cache files
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
 
-# 📦 Virtual environment
+# Virtual environments
 .venv/
 venv/
 env/
 
-# 🧠 VS Code settings
+# Editor settings
 .vscode/
 
-# 📝 Logs
+# Logs and runtime data
 *.log
+*.db
+*.sqlite
+*.sqlite*
+outputs/
 
-# 📦 System files
+# System files
 .DS_Store
 Thumbs.db
 
-# 🔧 Build / temp files
+# Build / temp files
 *.tmp
 *.temp
 
-# 🧠 Whisper / model cache (optional but good)
+# Model caches
 .cache/
 
-# ignore generated
+# Ignore generated audio while retaining samples
 *.wav
-images/
 
-# allow samples
+# Keep sample assets
 !assets/
 !assets/*.wav
 !assets/*.jpg

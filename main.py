@@ -1,53 +1,76 @@
-from features.image_gen import generate_image
-from core.listen import record_audio
-from core.transcribe import transcribe_audio
-from core.brain import ask_llm
-from core.speak import speak
+"""Jarvis command-line entry point."""
+
+import argparse
+import asyncio
+import logging
+import sys
+from collections.abc import Sequence
+from typing import Any
+
+from config.settings import Settings
+from core.llm.router import LLMError, LLMResponse
+from core.orchestrator import Assistant
 
 
-def main():
-    print("🤖 JARVIS is online... (say 'shutdown' to stop)\n")
+class DryRunRouter:
+    """Deterministic local responder used for smoke tests without credentials."""
 
-    while True:
-        audio_file = record_audio(duration=7)
-        if not audio_file:
-            continue
+    async def complete(
+        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]] = ()
+    ) -> LLMResponse:
+        prompt = next(
+            (item["content"] for item in reversed(messages) if item["role"] == "user"), ""
+        )
+        return LLMResponse(f"Dry run response: {prompt}")
 
-        text = transcribe_audio(audio_file)
-        if not text:
-            continue
+    async def close(self) -> None:
+        return None
 
-        text_lower = text.lower()  # ✅ process once
 
-        # 🔻 Exit condition
-        if any(cmd in text_lower for cmd in ["shutdown", "shut down", "power off"]):
-            print("👋 Shutting down JARVIS...")
-            break
-
-        # For Image command detection (IMPROVED)
-        if "generate" in text_lower and "image" in text_lower:
-            # Remove trigger words cleanly
-            prompt = text_lower.replace("generate", "").replace("image", "").strip()
-
-            if not prompt:
-                speak("What image should I generate?")
+async def run_text(settings: Settings, prompt: str | None, dry_run: bool) -> int:
+    router = DryRunRouter() if dry_run else None
+    assistant = Assistant(settings, router=router)
+    try:
+        if prompt is not None:
+            print(await assistant.respond(prompt))
+            return 0
+        print("Jarvis text mode. Type /quit to exit.")
+        while True:
+            try:
+                text = await asyncio.to_thread(input, "You: ")
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return 0
+            if text.strip().lower() in {"/quit", "/exit"}:
+                return 0
+            if not text.strip():
                 continue
+            print(f"Jarvis: {await assistant.respond(text)}")
+    except (LLMError, OSError, ValueError) as exc:
+        logging.error("%s", exc)
+        return 1
+    finally:
+        await assistant.close()
 
-            filepath = generate_image(prompt)
 
-            if filepath:
-                speak("Image generated and saved.")
-            else:
-                speak("Failed to generate image.")
-
-            continue  # skip normal AI
-
-        # Normal AI response
-        reply = ask_llm(text)
-
-        if reply:
-            speak(reply)
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Modular AI personal assistant")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--text", action="store_true", help="Run interactive text mode")
+    modes.add_argument("--voice", action="store_true", help="Run voice mode (optional dependencies)")
+    parser.add_argument("--prompt", help="Send one text prompt and exit")
+    parser.add_argument("--dry-run", action="store_true", help="Use a local deterministic responder")
+    args = parser.parse_args()
+    if args.prompt and not args.text:
+        parser.error("--prompt requires --text")
+    if args.voice:
+        print(
+            "Voice mode will be available after optional voice dependencies are installed.",
+            file=sys.stderr,
+        )
+        return 2
+    return asyncio.run(run_text(Settings(), args.prompt, args.dry_run))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
