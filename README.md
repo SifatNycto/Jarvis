@@ -93,6 +93,29 @@ Set `JARVIS_LLM_PROVIDER` to `ollama`, `openai`, `gemini`, or `anthropic`, then 
 - `JARVIS_INTERRUPT_HOTKEY` defaults to Ctrl+Shift+Space when the optional `pynput` package and OS permissions support global hotkeys. Speaking during playback also interrupts it; Ctrl+C exits voice mode.
 - VAD uses WebRTC VAD when installed and an energy-based detector otherwise.
 
+## Container image
+
+GitHub releases publish the HUD/text assistant image to GitHub Container Registry as `ghcr.io/sifatnycto/jarvis:<version>`. The image does not include voice/audio dependencies. Docker Engine is required.
+
+On Windows with Ollama running on the host, create `.env` from `.env.example`, configure the model, then run:
+
+```powershell
+docker pull ghcr.io/sifatnycto/jarvis:v0.2
+docker run --rm --env-file .env `
+  -e JARVIS_HOST=0.0.0.0 `
+  -e JARVIS_DATA_DIR=/data `
+  -e JARVIS_ALLOWED_DIR=/workspace `
+  -e JARVIS_IMAGE_OUTPUT_DIR=/outputs/images `
+  -e JARVIS_LLM_BASE_URL=http://host.docker.internal:11434 `
+  -p 127.0.0.1:8765:8765 `
+  -v jarvis-data:/data `
+  -v jarvis-workspace:/workspace `
+  -v jarvis-images:/outputs/images `
+  ghcr.io/sifatnycto/jarvis:v0.2
+```
+
+The `.env` file is passed at runtime and is not included in the container image. For cloud providers, configure the selected provider and key in `.env`; do not bake credentials into the image.
+
 ## Run
 
 ```powershell
