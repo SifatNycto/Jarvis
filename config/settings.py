@@ -35,14 +35,20 @@ class Settings(BaseSettings):
     request_timeout: float = Field(default=30.0, gt=0, le=300)
     max_retries: int = Field(default=2, ge=0, le=5)
     max_history_messages: int = Field(default=20, ge=2, le=200)
-    stt_provider: str = "local"
-    tts_provider: str = "auto"
+    stt_provider: Literal["local", "openai"] = "local"
+    tts_provider: Literal["auto", "elevenlabs", "edge", "local"] = "auto"
     elevenlabs_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("ELEVENLABS_API_KEY", "JARVIS_ELEVENLABS_API_KEY"),
     )
-    elevenlabs_voice_id: str = ""
-    elevenlabs_model_id: str = "eleven_turbo_v2_5"
+    elevenlabs_voice_id: str = Field(
+        default="",
+        validation_alias=AliasChoices("ELEVENLABS_VOICE_ID", "JARVIS_ELEVENLABS_VOICE_ID"),
+    )
+    elevenlabs_model_id: str = Field(
+        default="eleven_turbo_v2_5",
+        validation_alias=AliasChoices("ELEVENLABS_MODEL_ID", "JARVIS_ELEVENLABS_MODEL_ID"),
+    )
     openai_image_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices(
@@ -55,6 +61,13 @@ class Settings(BaseSettings):
     stt_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("STT_API_KEY", "JARVIS_STT_API_KEY")
     )
+    image_provider: Literal["openai", "flux", "gemini"] = "openai"
+    flux_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("FLUX_API_KEY", "JARVIS_FLUX_API_KEY")
+    )
+    image_model: str = "gpt-image-1"
+    image_output_dir: Path = Path("outputs/images")
+    shell_enabled: bool = False
     wake_word: str = ""
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)

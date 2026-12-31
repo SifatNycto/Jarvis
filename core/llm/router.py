@@ -162,14 +162,40 @@ class LLMRouter:
         api_key = self.settings.provider_api_key()
         if not api_key:
             raise LLMError("Gemini API key is missing. Set GEMINI_API_KEY in .env.")
-        contents = [
-            {
-                "role": "model" if item["role"] == "assistant" else "user",
-                "parts": [{"text": str(item.get("content", ""))}],
-            }
-            for item in messages
-            if item["role"] != "system"
-        ]
+        contents: list[dict[str, Any]] = []
+        for item in messages:
+            role = item["role"]
+            if role == "system":
+                continue
+            if role == "tool":
+                contents.append(
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "functionResponse": {
+                                    "name": item["name"],
+                                    "response": {"result": item.get("content", "")},
+                                }
+                            }
+                        ],
+                    }
+                )
+                continue
+            parts: list[dict[str, Any]] = []
+            if item.get("content"):
+                parts.append({"text": str(item["content"])})
+            for call in item.get("tool_calls", []):
+                function = call["function"]
+                parts.append(
+                    {
+                        "functionCall": {
+                            "name": function["name"],
+                            "args": self._parse_arguments(function.get("arguments", "{}")),
+                        }
+                    }
+                )
+            contents.append({"role": "model" if role == "assistant" else "user", "parts": parts})
         payload: dict[str, Any] = {"contents": contents}
         system = next((str(item["content"]) for item in messages if item["role"] == "system"), None)
         if system:
@@ -206,10 +232,48 @@ class LLMRouter:
         api_key = self.settings.provider_api_key()
         if not api_key:
             raise LLMError("Anthropic API key is missing. Set ANTHROPIC_API_KEY in .env.")
+        anthropic_messages: list[dict[str, Any]] = []
+        for item in messages:
+            role = item["role"]
+            if role == "system":
+                continue
+            if role == "tool":
+                anthropic_messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": item["tool_call_id"],
+                                "content": item.get("content", ""),
+                            }
+                        ],
+                    }
+                )
+                continue
+            if role == "assistant" and item.get("tool_calls"):
+                blocks: list[dict[str, Any]] = []
+                if item.get("content"):
+                    blocks.append({"type": "text", "text": item["content"]})
+                for call in item["tool_calls"]:
+                    function = call["function"]
+                    blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": call["id"],
+                            "name": function["name"],
+                            "input": self._parse_arguments(function.get("arguments", "{}")),
+                        }
+                    )
+                anthropic_messages.append({"role": "assistant", "content": blocks})
+            else:
+                anthropic_messages.append(
+                    {"role": role, "content": str(item.get("content", ""))}
+                )
         payload: dict[str, Any] = {
             "model": self.settings.llm_model,
             "max_tokens": 2048,
-            "messages": [item for item in messages if item["role"] != "system"],
+            "messages": anthropic_messages,
         }
         system = next((str(item["content"]) for item in messages if item["role"] == "system"), None)
         if system:

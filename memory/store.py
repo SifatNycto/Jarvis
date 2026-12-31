@@ -111,6 +111,65 @@ class MemoryStore:
                 (tool_name, json.dumps(arguments), outcome, self._now()),
             )
 
+    def add_reminder(self, text: str, due_at: datetime) -> int:
+        normalized = due_at.astimezone(timezone.utc) if due_at.tzinfo else due_at.replace(
+            tzinfo=timezone.utc
+        )
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "INSERT INTO reminders(text, due_at, created_at) VALUES (?, ?, ?)",
+                (text, normalized.isoformat(), self._now()),
+            )
+            return int(cursor.lastrowid)
+
+    def list_reminders(self, include_completed: bool = False) -> list[dict[str, Any]]:
+        query = "SELECT id, text, due_at, completed FROM reminders"
+        if not include_completed:
+            query += " WHERE completed = 0"
+        query += " ORDER BY due_at"
+        with self._connect() as connection:
+            rows = connection.execute(query).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "text": row["text"],
+                "due_at": row["due_at"],
+                "completed": bool(row["completed"]),
+            }
+            for row in rows
+        ]
+
+    def complete_reminder(self, reminder_id: int) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE reminders SET completed = 1 WHERE id = ? AND completed = 0",
+                (reminder_id,),
+            )
+            return cursor.rowcount > 0
+
+    def delete_reminder(self, reminder_id: int) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
+            return cursor.rowcount > 0
+
+    def due_reminders(self, now: datetime | None = None) -> list[dict[str, Any]]:
+        current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, text, due_at FROM reminders "
+                "WHERE completed = 0 AND notified = 0 AND due_at <= ? ORDER BY due_at",
+                (current,),
+            ).fetchall()
+            if rows:
+                connection.executemany(
+                    "UPDATE reminders SET notified = 1 WHERE id = ?",
+                    [(row["id"],) for row in rows],
+                )
+        return [
+            {"id": row["id"], "text": row["text"], "due_at": row["due_at"]}
+            for row in rows
+        ]
+
     @staticmethod
     def _now() -> str:
         return datetime.now(timezone.utc).isoformat()

@@ -20,9 +20,11 @@ env/
 # Logs and runtime data
 *.log
 *.db
+*.db-*
 *.sqlite
 *.sqlite*
 outputs/
+data/
 
 # System files
 .DS_Store

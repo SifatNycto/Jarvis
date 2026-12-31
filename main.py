@@ -10,6 +10,9 @@ from typing import Any
 from config.settings import Settings
 from core.llm.router import LLMError, LLMResponse
 from core.orchestrator import Assistant
+from core.events import EventBus
+from memory.store import MemoryStore
+from tools.builtins import build_tools
 
 
 class DryRunRouter:
@@ -29,7 +32,24 @@ class DryRunRouter:
 
 async def run_text(settings: Settings, prompt: str | None, dry_run: bool) -> int:
     router = DryRunRouter() if dry_run else None
-    assistant = Assistant(settings, router=router)
+    memory = MemoryStore(settings.data_dir, settings.max_history_messages)
+    events = EventBus()
+
+    async def confirm(name: str, description: str, arguments: dict[str, object]) -> bool:
+        serialized = ", ".join(f"{key}={value!r}" for key, value in arguments.items())
+        question = f"Allow destructive action '{name}' ({description}) [{serialized}]? Type yes: "
+        answer = await asyncio.to_thread(input, question)
+        return answer.strip().casefold() == "yes"
+
+    registry, executor = build_tools(settings, memory, events, confirm)
+    assistant = Assistant(
+        settings,
+        memory=memory,
+        router=router,
+        event_bus=events,
+        tool_executor=executor,
+        tool_schemas=registry.schemas(),
+    )
     try:
         if prompt is not None:
             print(await assistant.respond(prompt))
@@ -48,6 +68,9 @@ async def run_text(settings: Settings, prompt: str | None, dry_run: bool) -> int
             print(f"Jarvis: {await assistant.respond(text)}")
     except (LLMError, OSError, ValueError) as exc:
         logging.error("%s", exc)
+        return 1
+    except Exception:
+        logging.exception("Assistant operation failed")
         return 1
     finally:
         await assistant.close()
